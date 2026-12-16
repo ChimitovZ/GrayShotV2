@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -23,6 +24,7 @@ namespace GrayShotV2
         };
         private static Color frameColor = StrokeStyle.Default.Color;
         private readonly Bitmap desktop;
+        private readonly Cursor crosshair = new Cursor(typeof(Overlay), "Cross.cur");
         private readonly Point desktopOrigin;
         private readonly ShotSettings settings;
         private readonly Tool[] menuTools;
@@ -82,7 +84,7 @@ namespace GrayShotV2
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
             Bounds = bounds;
-            Cursor = Cursors.Cross;
+            Cursor = crosshair;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
         }
@@ -484,7 +486,15 @@ namespace GrayShotV2
                 if (tool == Tool.Text) BeginText(e.Location);
                 else
                 {
-                    pending = new Annotation(tool, e.Location);
+                    Point start = e.Location;
+                    if (tool == Tool.Number)
+                    {
+                        int radius = Annotation.NumberRadius + 1;
+                        if (selection.Width > radius * 2 && selection.Height > radius * 2)
+                            start = Clamp(start, Rectangle.Inflate(selection, -radius, -radius));
+                    }
+                    pending = new Annotation(tool, start);
+                    if (tool == Tool.Number) pending.Number = annotations.Count(a => a.Tool == Tool.Number) + 1;
                     if (ToolInfo.SupportsStroke(tool)) pending.Stroke = toolStrokes[(int)tool];
                     Capture = true;
                     Invalidate(pending.PaintBounds());
@@ -522,7 +532,7 @@ namespace GrayShotV2
             base.OnMouseLeave(e);
             UpdateLens(Point.Empty, false);
             UpdateSizeLabels();
-            if (!Busy && !dragging && resizeDirection.IsEmpty && ring == null) Cursor = Cursors.Cross;
+            if (!Busy && !dragging && resizeDirection.IsEmpty && ring == null) Cursor = crosshair;
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -851,13 +861,28 @@ namespace GrayShotV2
             int index = annotations.IndexOf(annotation);
             SetActive(null);
             annotations.RemoveAt(index);
+            if (annotation.Tool == Tool.Number) Renumber();
             history.Push(delegate
             {
                 annotations.Insert(index, annotation);
+                if (annotation.Tool == Tool.Number) Renumber();
                 if (CanSelectAnnotation(annotation)) SetActive(annotation);
                 else Invalidate(annotation.PaintBounds());
             });
             RefreshPointer();
+        }
+
+        private void Renumber()
+        {
+            int number = 0;
+            foreach (Annotation item in annotations)
+            {
+                if (item.Tool != Tool.Number) continue;
+                number++;
+                if (item.Number == number) continue;
+                item.Number = number;
+                Invalidate(item.PaintBounds());
+            }
         }
 
         private static int HitHandle(Point point, Point[] handles)
@@ -890,7 +915,7 @@ namespace GrayShotV2
 
         private static Cursor HandlePointer(Annotation annotation, int handle)
         {
-            if (annotation.Tool == Tool.Arrow) return Cursors.Hand;
+            if (annotation.Tool == Tool.Arrow || annotation.Tool == Tool.Number) return Cursors.Hand;
             return handle % 2 == 0 ? Cursors.SizeNWSE : Cursors.SizeNESW;
         }
 
@@ -936,14 +961,24 @@ namespace GrayShotV2
             if (!selected || !selection.Contains(point))
             {
                 UpdateLens(point, !selected);
-                Cursor = Cursors.Cross;
+                Cursor = crosshair;
                 return;
             }
 
             int handle = HitHandle(point, active == null ? null : active.Handles());
             UpdateLens(point, tool == Tool.Frame || (handle >= 0 && active.Tool == Tool.Frame));
             if (handle >= 0) Cursor = HandlePointer(active, handle);
-            else Cursor = HitAnnotation(point) == null ? Cursors.Cross : Cursors.SizeAll;
+            else
+            {
+                Annotation hit = HitAnnotation(point);
+                Cursor = hit == null ? crosshair : PullPointer(hit, point) ? Cursors.Hand : Cursors.SizeAll;
+            }
+        }
+
+        private bool PullPointer(Annotation hit, Point point)
+        {
+            return tool == Tool.Number && hit.Tool == Tool.Number && (ModifierKeys & Keys.Shift) == 0 &&
+                (hit.OnCircle(point) || HitHandle(point, hit.Handles()) >= 0);
         }
 
         private bool BeginObjectDrag(Point point)
@@ -952,7 +987,13 @@ namespace GrayShotV2
             dragHandle = HitHandle(point, handles);
             Annotation hit = dragHandle >= 0 ? active : HitAnnotation(point);
             if (hit == null) return false;
-            if (dragHandle >= 0)
+            if (hit.Tool == Tool.Number && (dragHandle >= 0 || PullPointer(hit, point)))
+            {
+                dragHandle = 0;
+                originalHandle = point;
+                resizeAnchor = hit.Start;
+            }
+            else if (dragHandle >= 0)
             {
                 originalHandle = handles[dragHandle];
                 resizeAnchor = handles[(dragHandle + handles.Length / 2) % handles.Length];
@@ -1166,6 +1207,7 @@ namespace GrayShotV2
             {
                 if (ring != null) ring.Dispose();
                 desktop.Dispose();
+                crosshair.Dispose();
                 annotationFont.Dispose();
                 menuFont.Dispose();
                 shade.Dispose();

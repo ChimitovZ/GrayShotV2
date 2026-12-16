@@ -132,6 +132,11 @@ namespace GrayShotV2
             {
                 switch (tool)
                 {
+                    case Tool.Number:
+                        g.DrawEllipse(pen, -11, -11, 22, 22);
+                        g.DrawLines(pen, new[] { new Point(-3, -3), new Point(1, -6), new Point(1, 6) });
+                        g.DrawLine(pen, -3, 6, 5, 6);
+                        break;
                     case Tool.Pencil:
                         g.DrawPolygon(pen, new[] { new Point(-10, 10), new Point(-8, 4), new Point(7, -11), new Point(11, -7), new Point(-4, 8) });
                         break;

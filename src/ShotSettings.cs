@@ -28,7 +28,7 @@ namespace GrayShotV2
         {
             CaptureKey = Keys.PrintScreen;
             ToolKeys = new[] { Keys.F, Keys.A, Keys.R, Keys.T, Keys.B, Keys.Control | Keys.Z, DefaultCopyKey,
-                DefaultHighlightKey };
+                DefaultHighlightKey, Keys.N };
             HiddenTools = new Tool[0];
             NamePattern = DefaultNamePattern;
         }
@@ -101,13 +101,19 @@ namespace GrayShotV2
                 if (!File.Exists(path)) return new ShotSettings();
                 var settings = new JavaScriptSerializer().Deserialize<ShotSettings>(File.ReadAllText(path));
                 if (settings == null || settings.NamePattern == null) return new ShotSettings();
-                if (settings.ToolKeys != null && settings.ToolKeys.Length == (int)Tool.Highlight)
+                if (settings.ToolKeys != null && settings.ToolKeys.Length >= (int)Tool.Highlight &&
+                    settings.ToolKeys.Length < ToolInfo.Count)
                 {
-                    Keys shortcut = DefaultHighlightKey;
-                    while (shortcut == settings.CaptureKey || Array.IndexOf(settings.ToolKeys, shortcut) >= 0) shortcut++;
                     Keys[] keys = settings.ToolKeys;
+                    int oldCount = keys.Length;
                     Array.Resize(ref keys, ToolInfo.Count);
-                    keys[(int)Tool.Highlight] = shortcut;
+                    Keys[] defaults = new ShotSettings().ToolKeys;
+                    for (int i = oldCount; i < keys.Length; i++)
+                    {
+                        Keys shortcut = defaults[i];
+                        while (shortcut == settings.CaptureKey || Array.IndexOf(keys, shortcut) >= 0) shortcut++;
+                        keys[i] = shortcut;
+                    }
                     settings.ToolKeys = keys;
                 }
                 settings.ValidateShortcuts();

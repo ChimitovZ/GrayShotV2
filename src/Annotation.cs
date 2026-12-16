@@ -5,12 +5,12 @@ using System.Drawing.Drawing2D;
 
 namespace GrayShotV2
 {
-    internal enum Tool { Pencil, Arrow, Frame, Text, Blur, Undo, Copy, Highlight }
+    internal enum Tool { Pencil, Arrow, Frame, Text, Blur, Undo, Copy, Highlight, Number }
 
     internal static class ToolInfo
     {
         private static readonly string[] Labels = { "Карандаш", "Стрелка", "Рамка", "Текст",
-            "Размытие", "Отменить", "Копировать", "Хайлайт" };
+            "Размытие", "Отменить", "Копировать", "Хайлайт", "Нумератор" };
         public static int Count { get { return Labels.Length; } }
         public static string Label(Tool tool) { return Labels[(int)tool]; }
         public static bool SupportsStroke(Tool tool)
@@ -37,6 +37,10 @@ namespace GrayShotV2
     internal sealed class Annotation
     {
         private static readonly Point[] NoHandles = new Point[0];
+        public const int NumberRadius = 17;
+        public int Number;
+        private bool HasPointer { get { return !NearSegment(End, Start, Start, NumberRadius + 9); } }
+        public bool OnCircle(Point point) { return NearSegment(point, Start, Start, NumberRadius); }
         private readonly List<Point> points;
         private Rectangle bounds;
         public readonly Tool Tool;
@@ -49,9 +53,8 @@ namespace GrayShotV2
         public Annotation(Tool tool, Point start)
         {
             Tool = tool;
-            Start = End = start;
             if (tool == Tool.Pencil) points = new List<Point> { start };
-            bounds = new Rectangle(start.X, start.Y, 1, 1);
+            SetEndpoints(start, start);
         }
 
         public static Rectangle Between(Point a, Point b)
@@ -62,6 +65,12 @@ namespace GrayShotV2
 
         public Rectangle Update(Point end)
         {
+            if (Tool == Tool.Number)
+            {
+                Rectangle before = PaintBounds();
+                SetEndpoints(Start, end);
+                return Rectangle.Union(before, PaintBounds());
+            }
             Rectangle dirty = Tool == Tool.Pencil ? Between(End, end) : Rectangle.Union(bounds, Between(Start, end));
             if (Tool == Tool.Pencil && end != End) points.Add(end);
             End = end;
@@ -91,6 +100,8 @@ namespace GrayShotV2
             Start = start;
             End = end;
             bounds = Between(start, end);
+            if (Tool == Tool.Number)
+                bounds = Rectangle.Union(Rectangle.Inflate(Between(start, start), NumberRadius, NumberRadius), bounds);
         }
 
         public Rectangle PaintBounds()
@@ -110,6 +121,8 @@ namespace GrayShotV2
             if (!area.Contains(point)) return false;
             switch (Tool)
             {
+                case Tool.Number:
+                    return OnCircle(point) || (HasPointer && NearSegment(point, Start, End, tolerance));
                 case Tool.Arrow:
                     return NearSegment(point, Start, End, tolerance) ||
                            NearSegment(point, End, End, margin);
@@ -142,6 +155,7 @@ namespace GrayShotV2
 
         public Point[] Handles()
         {
+            if (Tool == Tool.Number) return HasPointer ? new[] { End } : NoHandles;
             if (Tool == Tool.Arrow) return new[] { Start, End };
             if (Tool == Tool.Frame || ToolInfo.IsScreenshotEffect(Tool))
                 return new[] { bounds.Location, new Point(bounds.Right - 1, bounds.Top),
@@ -169,14 +183,12 @@ namespace GrayShotV2
                                 g.FillEllipse(brush, Start.X - Stroke.Width / 2f, Start.Y - Stroke.Width / 2f, Stroke.Width, Stroke.Width);
                             else g.DrawLines(pen, points.ToArray());
                             break;
+                        case Tool.Number:
+                            if (HasPointer) DrawArrow(g, pen);
+                            DrawNumber(g, font, brush);
+                            break;
                         case Tool.Arrow:
-                            if (Start == End) break;
-                            using (var cap = new AdjustableArrowCap(Math.Min(4f, 20f / Stroke.Width),
-                                Math.Min(5f, 24f / Stroke.Width)))
-                            {
-                                pen.CustomEndCap = cap;
-                                g.DrawLine(pen, Start, End);
-                            }
+                            if (Start != End) DrawArrow(g, pen);
                             break;
                         case Tool.Frame:
                             var rectangle = Between(Start, End);
@@ -184,6 +196,35 @@ namespace GrayShotV2
                             break;
                     }
                 }
+            }
+        }
+
+        private void DrawArrow(Graphics g, Pen pen)
+        {
+            using (var cap = new AdjustableArrowCap(Math.Min(4f, 20f / Stroke.Width),
+                Math.Min(5f, 24f / Stroke.Width)))
+            {
+                pen.CustomEndCap = cap;
+                g.DrawLine(pen, Start, End);
+            }
+        }
+
+        private void DrawNumber(Graphics g, Font font, Brush fill)
+        {
+            var circle = new Rectangle(Start.X - NumberRadius, Start.Y - NumberRadius, NumberRadius * 2, NumberRadius * 2);
+            g.FillEllipse(fill, circle);
+            g.DrawEllipse(Pens.White, circle);
+            using (var path = new GraphicsPath())
+            using (var transform = new Matrix())
+            {
+                path.AddString(Number.ToString(), font.FontFamily, (int)font.Style, font.Size, Point.Empty, StringFormat.GenericTypographic);
+                RectangleF box = path.GetBounds();
+                float scale = Math.Min(1f, 26f / box.Width);
+                transform.Translate(Start.X, Start.Y);
+                transform.Scale(scale, scale);
+                transform.Translate(-box.X - box.Width / 2, -box.Y - box.Height / 2);
+                path.Transform(transform);
+                g.FillPath(Brushes.White, path);
             }
         }
     }
